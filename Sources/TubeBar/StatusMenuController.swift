@@ -3,7 +3,7 @@ import AppKit
 enum AppInfo {
     static let name = "TubeBar"
     static let version = "1.0.0"
-    static let repoURL = "https://github.com/velzie/TubeBar"
+    static let repoURL = "https://github.com/VladislavKorzh/TubeBar"
     static let apiKeyHelpURL = "https://console.cloud.google.com/apis/library/youtube.googleapis.com"
 }
 

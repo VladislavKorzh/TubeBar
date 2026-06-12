@@ -1,0 +1,30 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build DMG
+        run: ./Scripts/make-dmg.sh
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.dmg \
+            --title "TubeBar ${GITHUB_REF_NAME#v}" \
+            --generate-notes \
+            --notes "Download \`TubeBar-${GITHUB_REF_NAME#v}.dmg\`, drag TubeBar to Applications, then clear the quarantine flag since the app is not notarized:
+
+          \`\`\`bash
+          xattr -cr /Applications/TubeBar.app
+          \`\`\`
+
+          You'll need a free YouTube Data API key — see the [README](https://github.com/${GITHUB_REPOSITORY}#getting-a-youtube-api-key)."

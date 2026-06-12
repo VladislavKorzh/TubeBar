@@ -40,18 +40,30 @@ No Electron, no background polling, no accounts. One ~1 MB native binary, your o
 
 ## Install
 
-### Build from source (recommended)
+### Download
+
+Grab the latest `TubeBar-x.y.z.dmg` from [Releases](https://github.com/VladislavKorzh/TubeBar/releases), open it, and drag **TubeBar** to **Applications**.
+
+The app is ad-hoc signed (no paid Apple Developer account), so macOS will refuse to open a downloaded copy until you clear the quarantine flag:
+
+```bash
+xattr -cr /Applications/TubeBar.app
+```
+
+Then launch it normally. If you'd rather not trust a pre-built binary, build it yourself — it's one command:
+
+### Build from source
 
 Requires Xcode 15+ or the Command Line Tools (`xcode-select --install`).
 
 ```bash
-git clone https://github.com/velzie/TubeBar.git
+git clone https://github.com/VladislavKorzh/TubeBar.git
 cd TubeBar
 ./Scripts/build-app.sh
 open dist/TubeBar.app          # or move it to /Applications first
 ```
 
-The build script produces an ad-hoc-signed `TubeBar.app` in `dist/`. On first launch macOS may ask you to confirm opening an app from an unidentified developer (right-click → Open).
+Locally built apps have no quarantine flag, so they open without the `xattr` step.
 
 For development you can just run it directly:
 
@@ -109,7 +121,10 @@ Sources/TubeBar/
 ├── Store.swift                 # UserDefaults persistence
 └── Formatters.swift            # compact counts, relative time
 Scripts/build-app.sh            # builds dist/TubeBar.app
+Scripts/make-dmg.sh             # builds dist/TubeBar-<version>.dmg
 ```
+
+Releases are automated: pushing a `v*` tag builds the DMG on GitHub Actions and publishes it as a GitHub release.
 
 ## Contributing
 
