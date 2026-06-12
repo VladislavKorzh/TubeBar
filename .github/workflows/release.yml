@@ -12,8 +12,38 @@ jobs:
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
+
+      # No-op when the MACOS_CERT_P12 secret isn't configured: the build
+      # falls back to ad-hoc signing and notarization is skipped.
+      - name: Import signing certificate
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          if [ -z "$MACOS_CERT_P12" ]; then
+            echo "No signing certificate configured — release will be ad-hoc signed."
+            exit 0
+          fi
+          KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
+          KEYCHAIN_PASSWORD=$(uuidgen)
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" \
+            -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: \
+            -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+          rm "$RUNNER_TEMP/cert.p12"
+
       - name: Build DMG
+        env:
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+          NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
         run: ./Scripts/make-dmg.sh
+
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -21,10 +51,6 @@ jobs:
           gh release create "$GITHUB_REF_NAME" dist/*.dmg \
             --title "TubeBar ${GITHUB_REF_NAME#v}" \
             --generate-notes \
-            --notes "Download \`TubeBar-${GITHUB_REF_NAME#v}.dmg\`, drag TubeBar to Applications, then clear the quarantine flag since the app is not notarized:
-
-          \`\`\`bash
-          xattr -cr /Applications/TubeBar.app
-          \`\`\`
+            --notes "Download \`TubeBar-${GITHUB_REF_NAME#v}.dmg\` and drag TubeBar to Applications.
 
           You'll need a free YouTube Data API key — see the [README](https://github.com/${GITHUB_REPOSITORY}#getting-a-youtube-api-key)."

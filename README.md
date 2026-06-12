@@ -44,13 +44,9 @@ No Electron, no background polling, no accounts. One ~1 MB native binary, your o
 
 Grab the latest `TubeBar-x.y.z.dmg` from [Releases](https://github.com/VladislavKorzh/TubeBar/releases), open it, and drag **TubeBar** to **Applications**.
 
-The app is ad-hoc signed (no paid Apple Developer account), so macOS will refuse to open a downloaded copy until you clear the quarantine flag:
+Releases from **v1.1.0** onward are Developer ID signed and notarized by Apple — they open like any other app. (The old v1.0.0 build was ad-hoc signed; if you use it, clear the quarantine flag first: `xattr -cr /Applications/TubeBar.app`.)
 
-```bash
-xattr -cr /Applications/TubeBar.app
-```
-
-Then launch it normally. If you'd rather not trust a pre-built binary, build it yourself — it's one command:
+If you'd rather not trust a pre-built binary, build it yourself — it's one command:
 
 ### Build from source
 
@@ -120,11 +116,35 @@ Sources/TubeBar/
 ├── Models.swift                # Channel, Video, VideoSort
 ├── Store.swift                 # UserDefaults persistence
 └── Formatters.swift            # compact counts, relative time
-Scripts/build-app.sh            # builds dist/TubeBar.app
-Scripts/make-dmg.sh             # builds dist/TubeBar-<version>.dmg
+Assets/                         # app icon (icon-raw.png → AppIcon.icns)
+Scripts/build-app.sh            # builds dist/TubeBar.app (signs if possible)
+Scripts/make-dmg.sh             # builds + signs + notarizes the DMG
+Scripts/make-icon.sh            # regenerates AppIcon.icns from icon-raw.png
 ```
 
 Releases are automated: pushing a `v*` tag builds the DMG on GitHub Actions and publishes it as a GitHub release.
+
+## Signing releases (maintainers)
+
+Both build scripts auto-detect a **Developer ID Application** identity in the keychain and use it with hardened runtime; without one they fall back to ad-hoc signing, so contributors need no Apple Developer account.
+
+**Local signed + notarized build** — install your Developer ID Application certificate, store notary credentials once, then build:
+
+```bash
+xcrun notarytool store-credentials tubebar \
+  --apple-id you@example.com --team-id YOURTEAMID   # asks for an app-specific password
+NOTARY_KEYCHAIN_PROFILE=tubebar ./Scripts/make-dmg.sh
+```
+
+**CI (release workflow)** — add these repository secrets (Settings → Secrets and variables → Actions); if they're absent the workflow still works and ships an ad-hoc build:
+
+| Secret | Value |
+|---|---|
+| `MACOS_CERT_P12` | Developer ID Application certificate exported as `.p12`, base64-encoded (`base64 -i cert.p12 \| pbcopy`) |
+| `MACOS_CERT_PASSWORD` | password chosen when exporting the `.p12` |
+| `NOTARY_APPLE_ID` | your Apple ID email |
+| `NOTARY_PASSWORD` | an [app-specific password](https://account.apple.com/account/manage) (not your Apple ID password) |
+| `NOTARY_TEAM_ID` | 10-character team ID from the developer portal |
 
 ## Contributing
 
