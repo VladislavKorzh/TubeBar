@@ -1,0 +1,126 @@
+# TubeBar
+
+A tiny, fast macOS menu bar app for keeping an eye on the stats of any number of YouTube channels — yours or anyone else's.
+
+No Electron, no background polling, no accounts. One ~1 MB native binary, your own YouTube API key, and stats that refresh only when you click **Refresh**.
+
+![Platform](https://img.shields.io/badge/platform-macOS%2013%2B-blue)
+![Swift](https://img.shields.io/badge/Swift-5.9-orange)
+![License](https://img.shields.io/badge/license-MIT-green)
+
+## Features
+
+- **Multi-channel** — add any channel by `@handle`, URL, channel ID, or name.
+- **At-a-glance stats** — every channel shows subscribers, total videos, and total views right in the menu.
+- **Per-video stats** — hover a channel to see its latest 20 uploads (videos *and* Shorts) with views, likes, comments, and age. Videos are lazy-loaded only when you open the submenu.
+- **Load more** — paginate further back in 20-video pages.
+- **Sortable** — sort the video list by date, views, likes, or comments.
+- **Manual refresh only** — stats update when *you* click Refresh, so your API quota is never burned in the background.
+- **Your key, your data** — bring your own YouTube Data API key. It's stored locally and only ever sent to `googleapis.com`. Channels are stored locally too.
+- **Native & compact** — pure AppKit, menu-bar-only (no Dock icon), zero dependencies.
+
+```
+▶  (menu bar)
+├── MKBHD
+│   19.5M subs · 1.7K videos · 4.6B views
+│   ├── Open Channel in Browser
+│   ├── Sort Videos By ▸  (Date ✓ / Views / Likes / Comments)
+│   ├── ───────────────
+│   ├── The iPhone 17 Review
+│   │   3.1M views · 142K likes · 8.4K comments · 2d ago
+│   ├── …18 more…
+│   ├── Load 20 More…
+│   └── Remove Channel
+├── ───────────────
+├── Add Channel…        ⌘N
+├── Refresh Stats       ⌘R
+├── Set API Key…
+└── Quit                ⌘Q
+```
+
+## Install
+
+### Build from source (recommended)
+
+Requires Xcode 15+ or the Command Line Tools (`xcode-select --install`).
+
+```bash
+git clone https://github.com/velzie/TubeBar.git
+cd TubeBar
+./Scripts/build-app.sh
+open dist/TubeBar.app          # or move it to /Applications first
+```
+
+The build script produces an ad-hoc-signed `TubeBar.app` in `dist/`. On first launch macOS may ask you to confirm opening an app from an unidentified developer (right-click → Open).
+
+For development you can just run it directly:
+
+```bash
+swift run
+```
+
+### Start at login
+
+System Settings → General → Login Items → **+** → select `TubeBar.app`.
+
+## Getting a YouTube API key
+
+TubeBar uses the official [YouTube Data API v3](https://developers.google.com/youtube/v3). A free key gives you **10,000 quota units per day** — far more than this app can realistically use.
+
+1. Go to the [Google Cloud Console](https://console.cloud.google.com/) and create (or pick) a project.
+2. Open [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com) and click **Enable**.
+3. Go to **APIs & Services → Credentials → Create Credentials → API key**.
+4. (Recommended) Click the key → **API restrictions** → restrict it to *YouTube Data API v3*.
+5. Copy the key, click the TubeBar menu bar icon → **Set API Key…**, and paste it.
+
+### Quota usage
+
+| Action | Quota cost |
+|---|---|
+| Refresh stats (up to 50 channels) | 1 unit |
+| Open a channel's video list (20 videos) | 2 units |
+| Load 20 more videos | 2 units |
+| Add a channel by handle/URL/ID | 1 unit |
+| Add a channel by free-text name (search fallback) | ~101 units |
+
+Even refreshing 50 channels and browsing all their videos a few times a day uses well under 1% of the free daily quota.
+
+## Usage notes
+
+- **Adding channels** accepts any of: `@mkbhd`, `https://youtube.com/@mkbhd`, `https://youtube.com/channel/UCBJycsmduvYEL83R_U4JriQ`, a raw `UC…` ID, or just a name (name lookup falls back to search, which costs more quota).
+- **Lazy loading**: a channel's videos are fetched the first time you open its submenu and cached until the next **Refresh Stats**.
+- Clicking a video or **Open Channel in Browser** opens it on youtube.com.
+- Subscriber counts are the public (rounded) values YouTube exposes; channels that hide their subscriber count show `0`.
+
+## Privacy
+
+- Your API key and channel list live in local `UserDefaults` (`defaults read com.velzie.TubeBar` / the `TubeBar` domain when run via `swift run`).
+- The app makes network requests exclusively to `https://www.googleapis.com/youtube/v3/*`.
+- No analytics, no telemetry, no third-party services.
+
+## Project layout
+
+```
+Sources/TubeBar/
+├── main.swift                  # app bootstrap (accessory activation policy)
+├── StatusMenuController.swift  # menu bar UI, lazy loading, sorting, dialogs
+├── YouTubeAPI.swift            # minimal YouTube Data API v3 client
+├── Models.swift                # Channel, Video, VideoSort
+├── Store.swift                 # UserDefaults persistence
+└── Formatters.swift            # compact counts, relative time
+Scripts/build-app.sh            # builds dist/TubeBar.app
+```
+
+## Contributing
+
+Issues and PRs are welcome. The codebase is intentionally small (~700 lines of Swift, zero dependencies) — please keep it that way:
+
+```bash
+swift build          # compile
+swift run            # run from the terminal
+./Scripts/build-app.sh   # produce the .app bundle
+```
+
+## License
+
+[MIT](LICENSE)
