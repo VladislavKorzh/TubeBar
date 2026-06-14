@@ -14,6 +14,12 @@ func compactCount(_ n: Int) -> String {
     return String(n)
 }
 
+/// Signed compact form for deltas: 3400 -> "+3.4K", -1_200_000 -> "−1.2M", 0 -> "±0"
+func signedCompact(_ n: Int) -> String {
+    if n == 0 { return "±0" }
+    return (n > 0 ? "+" : "−") + compactCount(abs(n))
+}
+
 func timeAgo(_ date: Date) -> String {
     let s = max(0, Int(Date().timeIntervalSince(date)))
     if s < 3_600 { return "\(max(1, s / 60))m ago" }

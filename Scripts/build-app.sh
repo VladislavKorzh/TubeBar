@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 APP_NAME="TubeBar"
-VERSION="1.1.0"   # keep in sync with Scripts/make-dmg.sh and AppInfo.version
+VERSION="1.2.0"   # keep in sync with Scripts/make-dmg.sh and AppInfo.version
 DIST="dist/$APP_NAME.app"
 
 swift build -c release

@@ -2,7 +2,7 @@ import AppKit
 
 enum AppInfo {
     static let name = "TubeBar"
-    static let version = "1.1.0"
+    static let version = "1.2.0"
     static let repoURL = "https://github.com/VladislavKorzh/TubeBar"
     static let apiKeyHelpURL = "https://console.cloud.google.com/apis/library/youtube.googleapis.com"
 }
@@ -30,8 +30,10 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
     private var loadingMore: Set<String> = []
     private var loadErrors: [String: String] = [:]
     private var isRefreshing = false
+    private var refreshTimer: Timer?
 
     private let lastUpdatedTag = 101
+    private let autoRefreshInterval: TimeInterval = 3_600
 
     override init() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -44,6 +46,8 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         menu.autoenablesItems = false
         statusItem.menu = menu
         rebuildMainMenu()
+        applyAutoRefreshSetting()
+        refreshIfStale()
     }
 
     // MARK: - Menu building
@@ -82,6 +86,12 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         refresh.isEnabled = !isRefreshing && !channels.isEmpty
         menu.addItem(refresh)
 
+        let auto = NSMenuItem(title: "Auto-Refresh Hourly",
+                              action: #selector(toggleAutoRefresh), keyEquivalent: "")
+        auto.target = self
+        auto.state = Store.shared.autoRefreshEnabled ? .on : .off
+        menu.addItem(auto)
+
         let updated = NSMenuItem(title: lastUpdatedTitle(), action: nil, keyEquivalent: "")
         updated.isEnabled = false
         updated.tag = lastUpdatedTag
@@ -106,10 +116,17 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
 
     private func channelItem(for channel: Channel) -> NSMenuItem {
         let item = NSMenuItem(title: channel.title, action: nil, keyEquivalent: "")
-        let stats = "\(compactCount(channel.subscriberCount)) subs · "
-            + "\(compactCount(channel.videoCount)) videos · "
-            + "\(compactCount(channel.viewCount)) views"
-        item.attributedTitle = twoLine(truncate(channel.title, 44), stats)
+
+        // Per-refresh deltas vs the snapshot from the previous refresh.
+        let prev = previousSnapshot(for: channel.id)
+        let bottom = NSMutableAttributedString()
+        bottom.append(secondaryAttr("\(compactCount(channel.subscriberCount)) subs"))
+        bottom.append(deltaSegment(prev.map { channel.subscriberCount - $0.subscriberCount }))
+        bottom.append(secondaryAttr(" · \(compactCount(channel.videoCount)) videos"))
+        bottom.append(deltaSegment(prev.map { channel.videoCount - $0.videoCount }))
+        bottom.append(secondaryAttr(" · \(compactCount(channel.viewCount)) views"))
+        bottom.append(deltaSegment(prev.map { channel.viewCount - $0.viewCount }))
+        item.attributedTitle = twoLine(truncate(channel.title, 44), bottom)
 
         let submenu = ChannelMenu(channelId: channel.id)
         submenu.autoenablesItems = false
@@ -127,6 +144,8 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         open.target = self
         open.representedObject = "https://www.youtube.com/channel/\(channel.id)"
         submenu.addItem(open)
+
+        addGrowthSection(to: submenu, for: channel)
 
         let sortItem = NSMenuItem(title: "Sort Videos By", action: nil, keyEquivalent: "")
         let sortMenu = NSMenu()
@@ -178,25 +197,103 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         let item = NSMenuItem(title: video.title, action: #selector(openLink(_:)), keyEquivalent: "")
         item.target = self
         item.representedObject = "https://www.youtube.com/watch?v=\(video.id)"
-        var stats = "\(compactCount(video.viewCount)) views · "
-            + "\(compactCount(video.likeCount)) likes · "
-            + "\(compactCount(video.commentCount)) comments · "
-            + timeAgo(video.publishedAt)
-        if video.isShort { stats = "Short · " + stats }
-        item.attributedTitle = twoLine(truncate(video.title, 58), stats)
+
+        // Per-refresh deltas vs the same video's stats at the previous refresh.
+        let prev = Store.shared.previousVideoStats[video.id]
+        let bottom = NSMutableAttributedString()
+        if video.isShort { bottom.append(secondaryAttr("Short · ")) }
+        bottom.append(secondaryAttr("\(compactCount(video.viewCount)) views"))
+        bottom.append(deltaSegment(prev.map { video.viewCount - $0.viewCount }))
+        bottom.append(secondaryAttr(" · \(compactCount(video.likeCount)) likes"))
+        bottom.append(deltaSegment(prev.map { video.likeCount - $0.likeCount }))
+        bottom.append(secondaryAttr(" · \(compactCount(video.commentCount)) comments"))
+        bottom.append(deltaSegment(prev.map { video.commentCount - $0.commentCount }))
+        bottom.append(secondaryAttr(" · \(timeAgo(video.publishedAt))"))
+        item.attributedTitle = twoLine(truncate(video.title, 58), bottom)
         return item
     }
 
-    private func twoLine(_ top: String, _ bottom: String) -> NSAttributedString {
+    // MARK: - Attributed text & deltas
+
+    private func twoLine(_ top: String, _ bottom: NSAttributedString) -> NSAttributedString {
         let result = NSMutableAttributedString(string: top + "\n", attributes: [
             .font: NSFont.menuFont(ofSize: 13),
             .foregroundColor: NSColor.labelColor,
         ])
-        result.append(NSAttributedString(string: bottom, attributes: [
-            .font: NSFont.menuFont(ofSize: 11),
-            .foregroundColor: NSColor.secondaryLabelColor,
-        ]))
+        result.append(bottom)
         return result
+    }
+
+    private func secondaryAttr(_ s: String, size: CGFloat = 11) -> NSAttributedString {
+        NSAttributedString(string: s, attributes: [
+            .font: NSFont.menuFont(ofSize: size),
+            .foregroundColor: NSColor.secondaryLabelColor,
+        ])
+    }
+
+    private func deltaColor(_ n: Int) -> NSColor {
+        if n > 0 { return .systemGreen }
+        if n < 0 { return .systemRed }
+        return .secondaryLabelColor
+    }
+
+    /// A colored " (+3.4K)" segment, or empty when there's no baseline or no change.
+    private func deltaSegment(_ delta: Int?, size: CGFloat = 11) -> NSAttributedString {
+        guard let delta, delta != 0 else { return NSAttributedString(string: "") }
+        return NSAttributedString(string: " (\(signedCompact(delta)))", attributes: [
+            .font: NSFont.menuFont(ofSize: size),
+            .foregroundColor: deltaColor(delta),
+        ])
+    }
+
+    /// The snapshot taken at the previous refresh (the last one is the current refresh).
+    private func previousSnapshot(for id: String) -> StatSnapshot? {
+        let s = Store.shared.statHistory[id] ?? []
+        return s.count >= 2 ? s[s.count - 2] : nil
+    }
+
+    /// The most recent snapshot at least `days` old, so a window always covers ≥N days.
+    private func snapshot(for id: String, atLeastDaysAgo days: Int) -> StatSnapshot? {
+        let cutoff = Date().addingTimeInterval(-Double(days) * 86_400)
+        return (Store.shared.statHistory[id] ?? []).last { $0.date <= cutoff }
+    }
+
+    private func addGrowthSection(to submenu: NSMenu, for channel: Channel) {
+        let windows = [("1d", 1), ("3d", 3), ("7d", 7)]
+        let baselines = windows.map { snapshot(for: channel.id, atLeastDaysAgo: $0.1) }
+        guard baselines.contains(where: { $0 != nil }) else {
+            submenu.addItem(.separator())
+            addDisabled("Growth data is still accumulating…", to: submenu)
+            return
+        }
+
+        submenu.addItem(.separator())
+        addDisabled("Growth", to: submenu)
+        for (index, window) in windows.enumerated() {
+            let item = NSMenuItem(title: window.0, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            if let base = baselines[index] {
+                let line = NSMutableAttributedString()
+                line.append(secondaryAttr("\(window.0)   ", size: 12))
+                line.append(deltaSegmentValue(channel.subscriberCount - base.subscriberCount, size: 12))
+                line.append(secondaryAttr(" subs · ", size: 12))
+                line.append(deltaSegmentValue(channel.viewCount - base.viewCount, size: 12))
+                line.append(secondaryAttr(" views", size: 12))
+                item.attributedTitle = line
+            } else {
+                item.attributedTitle = secondaryAttr("\(window.0)   —", size: 12)
+            }
+            submenu.addItem(item)
+        }
+    }
+
+    /// Like `deltaSegment` but always renders the value (used in the Growth rows,
+    /// where "±0" is meaningful rather than noise).
+    private func deltaSegmentValue(_ delta: Int, size: CGFloat) -> NSAttributedString {
+        NSAttributedString(string: signedCompact(delta), attributes: [
+            .font: NSFont.menuFont(ofSize: size),
+            .foregroundColor: deltaColor(delta),
+        ])
     }
 
     private func addDisabled(_ title: String, to menu: NSMenu) {
@@ -359,7 +456,13 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
                 await MainActor.run {
                     var byId: [String: Channel] = [:]
                     for channel in updated { byId[channel.id] = channel }
-                    Store.shared.channels = channels.map { byId[$0.id] ?? $0 }
+                    let merged = channels.map { byId[$0.id] ?? $0 }
+                    Store.shared.channels = merged
+
+                    // Capture stats before the cache is cleared, so deltas survive.
+                    self.captureVideoStats()
+                    self.recordSnapshots(for: merged)
+
                     Store.shared.lastRefresh = Date()
                     self.videoCache = [:]
                     self.nextPageTokens = [:]
@@ -375,6 +478,74 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
                 }
             }
         }
+    }
+
+    // MARK: - Snapshots & auto-refresh
+
+    /// Snapshot the currently cached videos into `previousVideoStats` (replaces it).
+    private func captureVideoStats() {
+        var stats: [String: VideoStat] = [:]
+        for videos in videoCache.values {
+            for v in videos {
+                stats[v.id] = VideoStat(viewCount: v.viewCount,
+                                        likeCount: v.likeCount,
+                                        commentCount: v.commentCount)
+            }
+        }
+        Store.shared.previousVideoStats = stats
+    }
+
+    /// Append a snapshot per channel, prune history, and drop untracked channels.
+    private func recordSnapshots(for channels: [Channel]) {
+        let now = Date()
+        var history = Store.shared.statHistory
+        for channel in channels {
+            var snaps = history[channel.id] ?? []
+            snaps.append(StatSnapshot(date: now,
+                                      subscriberCount: channel.subscriberCount,
+                                      viewCount: channel.viewCount,
+                                      videoCount: channel.videoCount))
+            history[channel.id] = pruneSnapshots(snaps, now: now)
+        }
+        let live = Set(channels.map(\.id))
+        Store.shared.statHistory = history.filter { live.contains($0.key) }
+    }
+
+    /// Keep ~8 days of history, but always retain ≥2 (so per-refresh deltas survive
+    /// long gaps) and cap the count to bound storage under frequent refreshes.
+    private func pruneSnapshots(_ snaps: [StatSnapshot], now: Date) -> [StatSnapshot] {
+        let cutoff = now.addingTimeInterval(-8 * 86_400)
+        var kept = snaps.filter { $0.date >= cutoff }
+        if kept.count < 2 { kept = Array(snaps.suffix(2)) }
+        if kept.count > 400 { kept = Array(kept.suffix(400)) }
+        return kept
+    }
+
+    private func applyAutoRefreshSetting() {
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+        guard Store.shared.autoRefreshEnabled else { return }
+        let timer = Timer(timeInterval: autoRefreshInterval, repeats: true) { [weak self] _ in
+            self?.refreshAll()
+        }
+        RunLoop.main.add(timer, forMode: .default)
+        refreshTimer = timer
+    }
+
+    /// On launch, catch up if auto-refresh is on and stats are missing or stale.
+    private func refreshIfStale() {
+        guard Store.shared.autoRefreshEnabled,
+              !Store.shared.apiKey.isEmpty,
+              !Store.shared.channels.isEmpty else { return }
+        if let last = Store.shared.lastRefresh,
+           Date().timeIntervalSince(last) < autoRefreshInterval { return }
+        refreshAll()
+    }
+
+    @objc private func toggleAutoRefresh() {
+        Store.shared.autoRefreshEnabled.toggle()
+        applyAutoRefreshSetting()
+        rebuildMainMenu()
     }
 
     @objc private func removeChannel(_ sender: NSMenuItem) {

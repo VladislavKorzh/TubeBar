@@ -2,7 +2,7 @@
 
 A tiny, fast macOS menu bar app for keeping an eye on the stats of any number of YouTube channels — yours or anyone else's.
 
-No Electron, no background polling, no accounts. One ~1 MB native binary, your own YouTube API key, and stats that refresh only when you click **Refresh**.
+No Electron, no accounts, no tracking. One ~1 MB native binary, your own YouTube API key, and stats that refresh hourly in the background (toggleable) or whenever you click **Refresh** — with the change since the last refresh shown right next to every number.
 
 ![Platform](https://img.shields.io/badge/platform-macOS%2013%2B-blue)
 ![Swift](https://img.shields.io/badge/Swift-5.9-orange)
@@ -11,29 +11,37 @@ No Electron, no background polling, no accounts. One ~1 MB native binary, your o
 ## Features
 
 - **Multi-channel** — add any channel by `@handle`, URL, channel ID, or name.
-- **At-a-glance stats** — every channel shows subscribers, total videos, and total views right in the menu.
-- **Per-video stats** — hover a channel to see its latest 20 uploads (videos *and* Shorts) with views, likes, comments, and age. Videos are lazy-loaded only when you open the submenu.
+- **At-a-glance stats** — every channel shows subscribers, total videos, and total views right in the menu, each with a color-coded delta (+green / −red) since your last refresh.
+- **Growth windows** — each channel's submenu shows its subscriber and view change over the last **1, 3, and 7 days**.
+- **Per-video stats** — hover a channel to see its latest 20 uploads (videos *and* Shorts) with views, likes, comments, and age — plus the change in each since the last refresh. Videos are lazy-loaded only when you open the submenu.
 - **Load more** — paginate further back in 20-video pages.
 - **Sortable** — sort the video list by date, views, likes, or comments.
-- **Manual refresh only** — stats update when *you* click Refresh, so your API quota is never burned in the background.
+- **Hourly auto-refresh (toggleable)** — a background refresh keeps trends current (~1 quota unit each), and you can switch it off from the menu and refresh on demand with ⌘R.
 - **Your key, your data** — bring your own YouTube Data API key. It's stored locally and only ever sent to `googleapis.com`. Channels are stored locally too.
 - **Native & compact** — pure AppKit, menu-bar-only (no Dock icon), zero dependencies.
 
 ```
 ▶  (menu bar)
 ├── MKBHD
-│   19.5M subs · 1.7K videos · 4.6B views
+│   19.5M subs · 1.7K videos · 4.6B views (+1.2M)
 │   ├── Open Channel in Browser
+│   ├── ───────────────
+│   ├── Growth
+│   │   1d   +3.4K subs · +1.2M views
+│   │   3d   +9.1K subs · +3.4M views
+│   │   7d   +20K subs · +8.9M views
+│   ├── ───────────────
 │   ├── Sort Videos By ▸  (Date ✓ / Views / Likes / Comments)
 │   ├── ───────────────
 │   ├── The iPhone 17 Review
-│   │   3.1M views · 142K likes · 8.4K comments · 2d ago
+│   │   3.1M views (+24K) · 142K likes (+1.1K) · 8.4K comments · 2d ago
 │   ├── …18 more…
 │   ├── Load 20 More…
 │   └── Remove Channel
 ├── ───────────────
 ├── Add Channel…        ⌘N
 ├── Refresh Stats       ⌘R
+├── Auto-Refresh Hourly ✓
 ├── Set API Key…
 └── Quit                ⌘Q
 ```
@@ -86,17 +94,21 @@ TubeBar uses the official [YouTube Data API v3](https://developers.google.com/yo
 | Action | Quota cost |
 |---|---|
 | Refresh stats (up to 50 channels) | 1 unit |
+| Hourly auto-refresh, if enabled | 1 unit × ~24/day |
 | Open a channel's video list (20 videos) | 2 units |
 | Load 20 more videos | 2 units |
 | Add a channel by handle/URL/ID | 1 unit |
 | Add a channel by free-text name (search fallback) | ~101 units |
 
-Even refreshing 50 channels and browsing all their videos a few times a day uses well under 1% of the free daily quota.
+Even with hourly auto-refresh left on, plus browsing your channels' videos a few times a day, you'll use well under 5% of the free daily quota.
 
 ## Usage notes
 
 - **Adding channels** accepts any of: `@mkbhd`, `https://youtube.com/@mkbhd`, `https://youtube.com/channel/UCBJycsmduvYEL83R_U4JriQ`, a raw `UC…` ID, or just a name (name lookup falls back to search, which costs more quota).
-- **Lazy loading**: a channel's videos are fetched the first time you open its submenu and cached until the next **Refresh Stats**.
+- **Lazy loading**: a channel's videos are fetched the first time you open its submenu and cached until the next refresh (manual or automatic).
+- **Deltas** next to each stat show the change since the *previous* refresh. Subscriber counts are rounded by YouTube (see below), so short-interval subscriber deltas may read `±0` while view deltas are exact.
+- **Growth windows** (1/3/7 days) fill in as snapshots accumulate across refreshes — leave **Auto-Refresh Hourly** on, or refresh across several days, to populate them. Until enough history exists a window shows `—`.
+- **Auto-Refresh Hourly** can be toggled from the menu; the checkmark shows whether it's on. Snapshot history persists locally between launches.
 - Clicking a video or **Open Channel in Browser** opens it on youtube.com.
 - Subscriber counts are the public (rounded) values YouTube exposes; channels that hide their subscriber count show `0`.
 
@@ -113,8 +125,8 @@ Sources/TubeBar/
 ├── main.swift                  # app bootstrap (accessory activation policy)
 ├── StatusMenuController.swift  # menu bar UI, lazy loading, sorting, dialogs
 ├── YouTubeAPI.swift            # minimal YouTube Data API v3 client
-├── Models.swift                # Channel, Video, VideoSort
-├── Store.swift                 # UserDefaults persistence
+├── Models.swift                # Channel, Video, snapshots, VideoSort
+├── Store.swift                 # UserDefaults persistence (channels + stat history)
 └── Formatters.swift            # compact counts, relative time
 Assets/                         # app icon (icon-raw.png → AppIcon.icns)
 Scripts/build-app.sh            # builds dist/TubeBar.app (signs if possible)

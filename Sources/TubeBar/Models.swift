@@ -43,6 +43,22 @@ struct Video: Equatable {
     }
 }
 
+/// A point-in-time capture of a channel's stats, used to compute differences
+/// across refreshes and over rolling 1/3/7-day windows.
+struct StatSnapshot: Codable {
+    let date: Date
+    let subscriberCount: Int
+    let viewCount: Int
+    let videoCount: Int
+}
+
+/// A video's stats captured at the previous refresh, used to show per-refresh deltas.
+struct VideoStat: Codable {
+    let viewCount: Int
+    let likeCount: Int
+    let commentCount: Int
+}
+
 enum VideoSort: String, CaseIterable {
     case date = "Date"
     case views = "Views"
